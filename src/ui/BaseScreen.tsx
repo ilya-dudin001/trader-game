@@ -34,13 +34,14 @@ export function BaseScreen() {
   const moveLocked = next && unlockedChapter(s) < next.chapter;
 
   return (
-    <div className="screen">
+    <div className="screen base-grid">
+      <div className="base-col">
       <div className="scene" onPointerDown={onTap} role="button" aria-label="Работать: тап приносит деньги">
         <Scene s={s} typing={typing} />
         {pops.map((p) => (
           <span key={p.id} className="pop" style={{ left: p.x, top: p.y }}>{p.text}</span>
         ))}
-        {s.stats.taps < 5 && <div className="tap-hint">Тапай, чтобы работать</div>}
+        {s.stats.taps < 5 && <div className="tap-hint">Тапай по комнате — это подработка</div>}
         <div className="scene-label">{BASES[s.baseLevel].name}</div>
       </div>
 
@@ -66,7 +67,9 @@ export function BaseScreen() {
           </button>
         </div>
       )}
+      </div>
 
+      <div className="base-col">
       <div className="section-head">
         <h2>Улучшения</h2>
         <div className="seg">
@@ -105,6 +108,7 @@ export function BaseScreen() {
           );
         })}
       </div>
+    </div>
     </div>
   );
 }

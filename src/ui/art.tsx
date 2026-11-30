@@ -17,7 +17,7 @@ export const Icon = {
   bot: ({ size = 24 }: P) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <rect x="4" y="7.5" width="16" height="12" rx="4" fill="currentColor" />
-      <circle cx="9.3" cy="13.3" r="1.7" fill="var(--surface)" /><circle cx="14.7" cy="13.3" r="1.7" fill="var(--surface)" />
+      <circle cx="9.3" cy="13.3" r="1.7" fill="var(--panel)" /><circle cx="14.7" cy="13.3" r="1.7" fill="var(--panel)" />
       <path d="M12 7.5V4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="3.6" r="1.5" fill="currentColor" />
     </svg>
   ),
@@ -33,7 +33,7 @@ export const Icon = {
   gear: ({ size = 22 }: P) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <path d="M12 2.8l1.6 2.3 2.7-.6.7 2.7 2.6 1-.9 2.6 1.6 2.3-2.3 1.6.1 2.8-2.8.2-1.3 2.4-2.4-1.3-2.4 1.3-1.3-2.4-2.8-.2.1-2.8L3.7 14l1.6-2.3-.9-2.6 2.6-1 .7-2.7 2.7.6z" fill="currentColor" />
-      <circle cx="12" cy="12" r="3.2" fill="var(--surface)" />
+      <circle cx="12" cy="12" r="3.2" fill="var(--panel)" />
     </svg>
   ),
   brain: ({ size = 18 }: P) => (
@@ -61,10 +61,10 @@ const COIN_COLORS: Record<CoinId, [string, string]> = {
 export function CoinIcon({ id, size = 28 }: { id: CoinId; size?: number }) {
   const [a, b] = COIN_COLORS[id];
   const glyph: Record<CoinId, React.ReactNode> = {
-    BTC: <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fontFamily="Fredoka, sans-serif" fill="#fff">₿</text>,
+    BTC: <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fontFamily="Inter, sans-serif" fill="#fff">₿</text>,
     ETH: <path d="M16 7l5 8.6-5 3-5-3zM16 20l5-3-5 7-5-7z" fill="#fff" />,
     SOL: <g fill="#fff"><path d="M11 10.5h11l-2 2.2H9z" /><path d="M9 15h11l2 2.2H11z" opacity=".85" /><path d="M11 19.5h11l-2 2.2H9z" /></g>,
-    DOGE: <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fontFamily="Fredoka, sans-serif" fill="#fff">Ð</text>,
+    DOGE: <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fontFamily="Inter, sans-serif" fill="#fff">Ð</text>,
   };
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">

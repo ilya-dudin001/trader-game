@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { game, type AwaySummary } from '../game/engine';
 import { CHAPTERS, SCAMS } from '../game/chapters';
 import { incomePerSec } from '../game/economy';
-import { fmtUsd, netWorth, fmtPct } from '../game/trading';
+import { fmtUsd, netWorth, fmtPct, fmtPrice } from '../game/trading';
+import { bidAsk, change24, COIN_IDS } from '../game/market';
 import { Icon, Owl } from './art';
 import { BaseScreen } from './BaseScreen';
 import { ExchangeScreen } from './ExchangeScreen';
@@ -74,18 +75,54 @@ export function App() {
 function TopBar({ onSettings }: { onSettings: () => void }) {
   const s = useGame();
   const worth = netWorth(s);
+  let upnl = 0;
+  for (const c of COIN_IDS) {
+    const h = s.holdings[c];
+    if (h.qty > 0) upnl += h.qty * bidAsk(s.market, c).bid - h.cost;
+  }
   return (
     <header className="top">
-      <div className="top-main">
-        <span className="label">Капитал</span>
-        <b className="worth num">{fmtUsd(worth)}</b>
+      <div className="top-row">
+        <div className="brand"><Owl size={26} blink={false} /><b>OWLEX</b><span>учебная биржа</span></div>
+        <div className="top-pills">
+          <span className="pill num" title="Свободные деньги"><em>USDT</em>{fmtUsd(s.cash).replace('$', '')}</span>
+          <span className="pill pill-gold num" title="Знания"><Icon.brain size={14} />{s.knowledge}</span>
+          <button className="icon-btn" onClick={onSettings} aria-label="Настройки"><Icon.gear /></button>
+        </div>
       </div>
-      <div className="top-pills">
-        <span className="pill num" title="Свободные деньги">{fmtUsd(s.cash)}</span>
-        <span className="pill pill-gold num" title="Знания"><Icon.brain size={15} />{s.knowledge}</span>
-        <button className="icon-btn" onClick={onSettings} aria-label="Настройки"><Icon.gear /></button>
+      <div className="top-row equity">
+        <div>
+          <span className="label">Капитал, USDT</span>
+          <b className="worth num">{fmtUsd(worth).replace('$', '')}</b>
+        </div>
+        {upnl !== 0 && (
+          <div className="right">
+            <span className="label">Нереализ. PnL</span>
+            <b className={'num upnl ' + (upnl >= 0 ? 'up' : 'down')}>{upnl >= 0 ? '+' : ''}{fmtUsd(upnl)}</b>
+          </div>
+        )}
       </div>
+      <Ticker />
     </header>
+  );
+}
+
+function Ticker() {
+  const s = useGame();
+  const items = COIN_IDS.map((c) => {
+    const ch = change24(s.market, c);
+    return (
+      <span key={c} className="tk">
+        <b>{c}</b>
+        <span className="num">{fmtPrice(s.market.coins[c].price).replace('$', '')}</span>
+        <span className={'num ' + (ch >= 0 ? 'up' : 'down')}>{fmtPct(ch)}</span>
+      </span>
+    );
+  });
+  return (
+    <div className="ticker" aria-hidden="true">
+      <div className="ticker-track">{items}{items.map((x) => React.cloneElement(x, { key: 'b' + x.key }))}{items.map((x) => React.cloneElement(x, { key: 'c' + x.key }))}</div>
+    </div>
   );
 }
 
@@ -110,9 +147,9 @@ function QuestBar({ onOpen }: { onOpen: () => void }) {
   }
   return (
     <button className={'questbar' + (done ? ' ready' : '')} onClick={() => (q && done ? (game.claim(q.id), sfx.reward()) : onOpen())}>
-      <span className="qb-owl"><Owl size={34} blink={false} /></span>
+      <span className="qb-owl"><Owl size={30} blink={false} /></span>
       <span className="grow">
-        <span className="qb-ch">Глава {s.chapter + 1}. {ch.title}</span>
+        <span className="qb-ch">Задание · Глава {s.chapter + 1}. {ch.title}</span>
         <span className="qb-text">{text}</span>
         <span className="bar thin"><i style={{ width: `${Math.min(1, pct) * 100}%` }} /></span>
       </span>
@@ -127,7 +164,7 @@ function LessonArt({ art }: { art?: string }) {
       <svg viewBox="0 0 220 110" className="lesson-art">
         <path d="M60 10v90" stroke="var(--up)" strokeWidth="3" /><rect x="46" y="30" width="28" height="50" rx="4" fill="var(--up)" />
         <path d="M150 10v90" stroke="var(--down)" strokeWidth="3" /><rect x="136" y="25" width="28" height="45" rx="4" fill="var(--down)" />
-        <g fontSize="10" fill="var(--muted)" fontFamily="Nunito, sans-serif" fontWeight="700">
+        <g fontSize="10" fill="var(--muted)" fontFamily="Inter, sans-serif" fontWeight="700">
           <text x="80" y="14">максимум</text><text x="80" y="100">минимум</text>
           <text x="80" y="34">закрытие</text><text x="80" y="80">открытие</text>
           <text x="170" y="29">открытие</text><text x="170" y="70">закрытие</text>
@@ -138,8 +175,8 @@ function LessonArt({ art }: { art?: string }) {
   if (art === 'spread') {
     return (
       <svg viewBox="0 0 220 90" className="lesson-art">
-        <rect x="20" y="14" width="180" height="26" rx="8" fill="var(--up-soft)" /><text x="30" y="31" fontSize="12" fontWeight="800" fill="var(--up)" fontFamily="Nunito, sans-serif">Ask 64 010 — ты покупаешь</text>
-        <rect x="20" y="50" width="180" height="26" rx="8" fill="var(--down-soft)" /><text x="30" y="67" fontSize="12" fontWeight="800" fill="var(--down)" fontFamily="Nunito, sans-serif">Bid 63 990 — ты продаёшь</text>
+        <rect x="20" y="14" width="180" height="26" rx="8" fill="var(--up-soft)" /><text x="30" y="31" fontSize="12" fontWeight="800" fill="var(--up)" fontFamily="Inter, sans-serif">Ask 64 010 — ты покупаешь</text>
+        <rect x="20" y="50" width="180" height="26" rx="8" fill="var(--down-soft)" /><text x="30" y="67" fontSize="12" fontWeight="800" fill="var(--down)" fontFamily="Inter, sans-serif">Bid 63 990 — ты продаёшь</text>
       </svg>
     );
   }
@@ -152,7 +189,7 @@ function LessonArt({ art }: { art?: string }) {
           <path d="M114 40l8-6 8 6 8-6 8 6 8-6" stroke="var(--accent)" />
           <path d="M168 40l6-24 6 40 6-34 6 30 6-22 6 10" stroke="var(--gold)" />
         </g>
-        <g fontSize="9.5" fill="var(--muted)" fontFamily="Nunito, sans-serif" fontWeight="700" textAnchor="middle">
+        <g fontSize="9.5" fill="var(--muted)" fontFamily="Inter, sans-serif" fontWeight="700" textAnchor="middle">
           <text x="28" y="76">рост</text><text x="82" y="76">падение</text><text x="138" y="76">боковик</text><text x="190" y="76">шторм</text>
         </g>
       </svg>
