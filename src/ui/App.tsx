@@ -1,106 +1,97 @@
 import React, { useEffect, useState } from 'react';
 import { game, type AwaySummary } from '../game/engine';
-import { CHAPTERS, SCAMS } from '../game/chapters';
-import { incomePerSec } from '../game/economy';
-import { fmtUsd, netWorth, fmtPct, fmtPrice } from '../game/trading';
-import { bidAsk, change24, COIN_IDS } from '../game/market';
-import { Icon, Owl } from './art';
+import { has, title, unlockLevel, UNLOCKS, xpFor } from '../game/economy';
+import { CARDS, taskProgress, taskText, TUTORIAL } from '../game/events';
+import { change24, COIN_IDS } from '../game/market';
+import { fmtPct, fmtPrice, fmtUsd, netWorth, positionPnl } from '../game/trading';
+import { Gem, Icon, Owl } from './art';
 import { BaseScreen } from './BaseScreen';
-import { ExchangeScreen } from './ExchangeScreen';
-import { BotsScreen } from './BotsScreen';
-import { LearnScreen } from './LearnScreen';
+import { TradeScreen } from './TradeScreen';
+import { BoostsScreen, GoalsScreen, TeamScreen } from './MetaScreens';
 import { useGame } from './useGame';
 import { sfx } from './sound';
 
-type Tab = 'base' | 'exchange' | 'bots' | 'learn';
+type Tab = 'base' | 'trade' | 'team' | 'goals' | 'boosts';
 
 export function App() {
   const s = useGame();
   const [tab, setTab] = useState<Tab>('base');
-  const [reread, setReread] = useState<number | null>(null);
   const [settings, setSettings] = useState(false);
-  const pending = game.pendingLesson();
-  const lessonIdx = reread ?? pending;
+  const [welcome, setWelcome] = useState(s.stats.taps === 0 && s.tutorial === 0);
   useEffect(() => { window.scrollTo(0, 0); }, [tab]);
 
-  const tabs: { id: Tab; label: string; icon: React.ReactNode; open: boolean }[] = [
+  const tabs: { id: Tab; label: string; icon: React.ReactNode; open: boolean; lockText?: string }[] = [
     { id: 'base', label: 'База', icon: <Icon.home />, open: true },
-    { id: 'exchange', label: 'Биржа', icon: <Icon.chart />, open: !!s.features.exchange },
-    { id: 'bots', label: 'Боты', icon: <Icon.bot />, open: !!s.features.bots },
-    { id: 'learn', label: 'Учёба', icon: <Icon.book />, open: true },
+    { id: 'trade', label: 'Торговля', icon: <Icon.chart />, open: true },
+    { id: 'team', label: 'Команда', icon: <Icon.bot />, open: has(s, 'team'), lockText: `Команда откроется на ${unlockLevel('team')} уровне` },
+    { id: 'goals', label: 'Цели', icon: <Icon.flag />, open: true },
+    { id: 'boosts', label: 'Бусты', icon: <Gem size={22} />, open: true },
   ];
+  const levelUp = s.level > s.levelSeen;
 
   return (
     <div className="app">
-      <TopBar onSettings={() => setSettings(true)} />
-      <QuestBar onOpen={() => setTab('learn')} />
+      <TopBar onSettings={() => setSettings(true)} onLevel={() => setTab('goals')} />
+      <GoalBar go={setTab} />
+      {s.pump && tab !== 'trade' && (
+        <button className="pump-banner" onClick={() => setTab('trade')}>
+          <span className="pump-badge">ПАМП</span> ${s.pump.name} ×{(s.pump.price / s.pump.history[0]).toFixed(1).replace('.', ',')} — успей на вкладке «Торговля»
+        </button>
+      )}
       <main className="content">
         {tab === 'base' && <BaseScreen />}
-        {tab === 'exchange' && <ExchangeScreen />}
-        {tab === 'bots' && <BotsScreen />}
-        {tab === 'learn' && <LearnScreen onReread={setReread} />}
+        {tab === 'trade' && <TradeScreen />}
+        {tab === 'team' && <TeamScreen />}
+        {tab === 'goals' && <GoalsScreen />}
+        {tab === 'boosts' && <BoostsScreen />}
       </main>
       <nav className="nav">
         {tabs.map((t) => (
-          <button
-            key={t.id}
-            className={'nav-btn' + (tab === t.id ? ' on' : '') + (t.open ? '' : ' locked')}
-            onClick={() => (t.open ? setTab(t.id) : game.toast('Откроется по ходу обучения', 'info'))}
-          >
+          <button key={t.id} className={'nav-btn' + (tab === t.id ? ' on' : '') + (t.open ? '' : ' locked')}
+            onClick={() => (t.open ? setTab(t.id) : game.toast(t.lockText!, 'info'))}>
             {t.open ? t.icon : <Icon.lock size={22} />}
             <span>{t.label}</span>
           </button>
         ))}
       </nav>
-      {lessonIdx !== null && (
-        <LessonModal
-          idx={lessonIdx}
-          onClose={() => {
-            game.finishLesson(lessonIdx);
-            setReread(null);
-            const unlock = CHAPTERS[lessonIdx].unlocks;
-            if (reread === null && unlock.includes('exchange')) setTab('exchange');
-            if (reread === null && unlock.includes('bots')) setTab('bots');
-          }}
-        />
-      )}
-      {game.away && lessonIdx === null && <AwayModal a={game.away} />}
-      {s.scam && lessonIdx === null && !game.away && <ScamModal />}
+      {welcome && <Welcome onClose={() => setWelcome(false)} />}
+      {!welcome && levelUp && <LevelUp />}
+      {!welcome && !levelUp && game.away && <AwayModal a={game.away} />}
+      {!welcome && !levelUp && !game.away && game.cardResult && <CardResult />}
+      {!welcome && !levelUp && !game.away && !game.cardResult && s.card !== null && <CardModal />}
       {settings && <Settings onClose={() => setSettings(false)} />}
       <Toasts />
     </div>
   );
 }
 
-function TopBar({ onSettings }: { onSettings: () => void }) {
+function TopBar({ onSettings, onLevel }: { onSettings: () => void; onLevel: () => void }) {
   const s = useGame();
   const worth = netWorth(s);
-  let upnl = 0;
-  for (const c of COIN_IDS) {
-    const h = s.holdings[c];
-    if (h.qty > 0) upnl += h.qty * bidAsk(s.market, c).bid - h.cost;
-  }
+  const open = s.positions.reduce((a, p) => a + positionPnl(s, p), 0);
   return (
     <header className="top">
       <div className="top-row">
-        <div className="brand"><Owl size={26} blink={false} /><b>OWLEX</b><span>учебная биржа</span></div>
+        <div className="brand"><Owl size={26} blink={false} /><b>OWLEX</b></div>
         <div className="top-pills">
-          <span className="pill num" title="Свободные деньги"><em>USDT</em>{fmtUsd(s.cash).replace('$', '')}</span>
-          <span className="pill pill-gold num" title="Знания"><Icon.brain size={14} />{s.knowledge}</span>
+          <span className="pill num" title="Свободные деньги">{fmtUsd(s.cash)}</span>
+          <span className="pill pill-gem num" title="Алмазы"><Gem size={13} />{s.gems}</span>
           <button className="icon-btn" onClick={onSettings} aria-label="Настройки"><Icon.gear /></button>
         </div>
       </div>
       <div className="top-row equity">
         <div>
-          <span className="label">Капитал, USDT</span>
-          <b className="worth num">{fmtUsd(worth).replace('$', '')}</b>
+          <span className="label">Капитал</span>
+          <b className="worth num">{fmtUsd(worth)}</b>
+          {s.positions.length > 0 && <span className={'num upnl ' + (open >= 0 ? 'up' : 'down')}> {open >= 0 ? '+' : ''}{fmtUsd(open)}</span>}
         </div>
-        {upnl !== 0 && (
-          <div className="right">
-            <span className="label">Нереализ. PnL</span>
-            <b className={'num upnl ' + (upnl >= 0 ? 'up' : 'down')}>{upnl >= 0 ? '+' : ''}{fmtUsd(upnl)}</b>
-          </div>
-        )}
+        <button className="lvl" onClick={onLevel} title={title(s.level)}>
+          <span className="lvl-num num">{s.level}</span>
+          <span className="lvl-info">
+            <span>{title(s.level)}</span>
+            <span className="bar thin"><i style={{ width: `${(s.xp / xpFor(s.level)) * 100}%` }} /></span>
+          </span>
+        </button>
       </div>
       <Ticker />
     </header>
@@ -126,100 +117,71 @@ function Ticker() {
   );
 }
 
-function QuestBar({ onOpen }: { onOpen: () => void }) {
+/** Совет Совы: сначала первые шаги, потом ближайшее задание смены. */
+function GoalBar({ go }: { go: (t: Tab) => void }) {
   const s = useGame();
-  const ch = CHAPTERS[s.chapter];
-  const q = ch.quests.find((x) => !s.claimed[x.id]);
-  const quizLeft = ch.quiz.filter((x) => s.quiz[x.id] === undefined).length;
+  const step = TUTORIAL[s.tutorial];
   let text: string;
   let pct = 0;
-  let done = false;
-  if (q) {
-    const [v, t] = q.progress(s);
-    text = q.text;
-    pct = v / t;
-    done = v >= t;
-  } else if (quizLeft) {
-    text = `Ответь на квиз главы (${quizLeft})`;
+  let ready = false;
+  let target: Tab = 'goals';
+  if (step) {
+    text = step.text;
+    target = s.tutorial === 2 || s.tutorial === 3 ? 'trade' : s.tutorial === 4 ? 'goals' : 'base';
+    pct = s.tutorial === 0 ? Math.min(1, s.stats.taps / 15) : 0;
   } else {
-    text = 'Все главы пройдены! Новая глава — в следующем обновлении.';
-    pct = 1;
+    const t = s.tasks.find((x) => !x.claimed && taskProgress(s, x) >= x.n) ?? s.tasks.find((x) => !x.claimed);
+    if (!t) return null;
+    text = taskText(t);
+    pct = Math.max(0, taskProgress(s, t)) / t.n;
+    ready = pct >= 1;
   }
   return (
-    <button className={'questbar' + (done ? ' ready' : '')} onClick={() => (q && done ? (game.claim(q.id), sfx.reward()) : onOpen())}>
+    <button className={'questbar' + (ready ? ' ready' : '')} onClick={() => go(target)}>
       <span className="qb-owl"><Owl size={30} blink={false} /></span>
       <span className="grow">
-        <span className="qb-ch">Задание · Глава {s.chapter + 1}. {ch.title}</span>
+        <span className="qb-ch">{step ? `Первые шаги · ${s.tutorial + 1} из ${TUTORIAL.length}` : 'Задание смены'}</span>
         <span className="qb-text">{text}</span>
         <span className="bar thin"><i style={{ width: `${Math.min(1, pct) * 100}%` }} /></span>
       </span>
-      {done && <span className="qb-claim">Забрать</span>}
+      {ready && <span className="qb-claim">Забрать</span>}
     </button>
   );
 }
 
-function LessonArt({ art }: { art?: string }) {
-  if (art === 'candles') {
-    return (
-      <svg viewBox="0 0 220 110" className="lesson-art">
-        <path d="M60 10v90" stroke="var(--up)" strokeWidth="3" /><rect x="46" y="30" width="28" height="50" rx="4" fill="var(--up)" />
-        <path d="M150 10v90" stroke="var(--down)" strokeWidth="3" /><rect x="136" y="25" width="28" height="45" rx="4" fill="var(--down)" />
-        <g fontSize="10" fill="var(--muted)" fontFamily="Inter, sans-serif" fontWeight="700">
-          <text x="80" y="14">максимум</text><text x="80" y="100">минимум</text>
-          <text x="80" y="34">закрытие</text><text x="80" y="80">открытие</text>
-          <text x="170" y="29">открытие</text><text x="170" y="70">закрытие</text>
-        </g>
-      </svg>
-    );
-  }
-  if (art === 'spread') {
-    return (
-      <svg viewBox="0 0 220 90" className="lesson-art">
-        <rect x="20" y="14" width="180" height="26" rx="8" fill="var(--up-soft)" /><text x="30" y="31" fontSize="12" fontWeight="800" fill="var(--up)" fontFamily="Inter, sans-serif">Ask 64 010 — ты покупаешь</text>
-        <rect x="20" y="50" width="180" height="26" rx="8" fill="var(--down-soft)" /><text x="30" y="67" fontSize="12" fontWeight="800" fill="var(--down)" fontFamily="Inter, sans-serif">Bid 63 990 — ты продаёшь</text>
-      </svg>
-    );
-  }
-  if (art === 'regimes') {
-    return (
-      <svg viewBox="0 0 220 80" className="lesson-art">
-        <g fill="none" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8 60l14-10 10 4 16-22" stroke="var(--up)" />
-          <path d="M62 22l12 12 12-4 14 24" stroke="var(--down)" />
-          <path d="M114 40l8-6 8 6 8-6 8 6 8-6" stroke="var(--accent)" />
-          <path d="M168 40l6-24 6 40 6-34 6 30 6-22 6 10" stroke="var(--gold)" />
-        </g>
-        <g fontSize="9.5" fill="var(--muted)" fontFamily="Inter, sans-serif" fontWeight="700" textAnchor="middle">
-          <text x="28" y="76">рост</text><text x="82" y="76">падение</text><text x="138" y="76">боковик</text><text x="190" y="76">шторм</text>
-        </g>
-      </svg>
-    );
-  }
-  return null;
-}
-
-function LessonModal({ idx, onClose }: { idx: number; onClose: () => void }) {
-  const ch = CHAPTERS[idx];
-  const [page, setPage] = useState(0);
-  const l = ch.lessons[page];
-  const last = page === ch.lessons.length - 1;
+function Welcome({ onClose }: { onClose: () => void }) {
   return (
     <div className="modal-wrap">
-      <div className="modal lesson">
-        <div className="eyebrow">Глава {idx + 1} · {ch.title}</div>
+      <div className="modal">
         <div className="lesson-body">
           <div className="owl-side"><Owl size={76} /></div>
           <div className="bubble">
-            <h3>{l.title}</h3>
-            <p>{l.text}</p>
+            <h3>Добро пожаловать на OWLEX!</h3>
+            <p>Я Сова, хозяйка этой биржи. Ты — хомяк с большими планами. Подрабатывай, торгуй, лови пампы, собирай команду и обгони всех в рейтинге.</p>
           </div>
         </div>
-        <LessonArt art={l.art} />
-        <div className="dots">{ch.lessons.map((_, i) => <i key={i} className={i === page ? 'on' : ''} />)}</div>
-        <div className="row-gap">
-          {page > 0 && <button className="btn btn-ghost" onClick={() => setPage(page - 1)}>Назад</button>}
-          <button className="btn btn-accent grow" onClick={() => (last ? onClose() : setPage(page + 1))}>{last ? 'Понятно!' : 'Дальше'}</button>
-        </div>
+        <button className="btn btn-accent btn-big" onClick={onClose}>Поехали!</button>
+      </div>
+    </div>
+  );
+}
+
+function LevelUp() {
+  const s = useGame();
+  const got = UNLOCKS.filter((u) => u.level > s.levelSeen && u.level <= s.level);
+  const gems = Array.from({ length: s.level - s.levelSeen }, (_, i) => 3 + s.levelSeen + i + 1).reduce((a, b) => a + b, 0);
+  return (
+    <div className="modal-wrap">
+      <div className="modal levelup">
+        <div className="lvl-big num">{s.level}</div>
+        <h3 className="center">Новый уровень: {title(s.level)}</h3>
+        <div className="center muted">Награда: +{gems} <Gem size={13} /> и +3% к пассивному доходу</div>
+        {got.length > 0 && (
+          <div className="unlocks">
+            {got.map((u) => <div key={u.key} className="unlock"><Icon.check size={14} /> {u.text}</div>)}
+          </div>
+        )}
+        <button className="btn btn-accent btn-big" onClick={() => { game.seeLevel(); sfx.reward(); }}>Отлично!</button>
       </div>
     </div>
   );
@@ -236,35 +198,51 @@ function AwayModal({ a }: { a: AwaySummary }) {
           <div className="owl-side"><Owl size={64} /></div>
           <div className="bubble">
             <h3>С возвращением!</h3>
-            <p>Тебя не было {h ? `${h} ч ` : ''}{m} мин. На рынке прошло {Math.round(a.seconds / 60)} ч.</p>
+            <p>Тебя не было {h ? `${h} ч ` : ''}{m} мин. Вот что произошло.</p>
           </div>
         </div>
         <div className="away-rows">
           <div><span>Пассивный доход</span><b className="num up">+{fmtUsd(a.income)}</b></div>
-          {a.botsDelta !== 0 && <div><span>Изменение стоимости ботов</span><b className={'num ' + (a.botsDelta >= 0 ? 'up' : 'down')}>{a.botsDelta >= 0 ? '+' : ''}{fmtUsd(a.botsDelta)}</b></div>}
-          {a.filled > 0 && <div><span>Исполнено ордеров</span><b className="num">{a.filled}</b></div>}
+          {a.teamDelta !== 0 && <div><span>Команда заработала</span><b className={'num ' + (a.teamDelta >= 0 ? 'up' : 'down')}>{a.teamDelta >= 0 ? '+' : ''}{fmtUsd(a.teamDelta)}</b></div>}
+          {a.liqs > 0 && <div><span>Ликвидаций</span><b className="num down">{a.liqs}</b></div>}
           <div><span>Капитал</span><b className={'num ' + (delta >= 0 ? 'up' : 'down')}>{fmtUsd(a.worthAfter)} ({fmtPct(a.worthBefore ? delta / a.worthBefore : 0)})</b></div>
         </div>
-        {a.capped && <p className="muted small">Прогресс без игры копится ограниченное время. Навык «Ночная смена» увеличит лимит.</p>}
+        {a.capped && <p className="muted small">Прогресс без игры копится до 8 часов.</p>}
         <button className="btn btn-accent btn-big" onClick={() => game.dismissAway()}>Забрать</button>
       </div>
     </div>
   );
 }
 
-function ScamModal() {
+function CardModal() {
   const s = useGame();
-  const d = SCAMS[s.scam!.kind];
+  const c = CARDS[s.card!];
   return (
     <div className="modal-wrap">
-      <div className="modal scam">
-        <div className="eyebrow">Новое сообщение</div>
-        <h3>{d.title}</h3>
-        <p className="scam-text">{d.text}</p>
-        <div className="row-gap">
-          <button className="btn btn-ghost grow" onClick={() => { game.resolveScam(true); sfx.error(); }}>{d.accept}</button>
-          <button className="btn btn-accent grow" onClick={() => { game.resolveScam(false); sfx.reward(); }}>{d.reject}</button>
+      <div className="modal event">
+        <div className="eyebrow">Событие</div>
+        <h3>{c.title}</h3>
+        <p className="scam-text">{c.text}</p>
+        <div className="choices">
+          {c.choices.map((ch, i) => (
+            <button key={i} className="btn btn-ghost choice" onClick={() => { game.chooseCard(i); sfx.tap(); }}>
+              <b>{ch.label}</b>{ch.hint && <span>{ch.hint}</span>}
+            </button>
+          ))}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function CardResult() {
+  const r = game.cardResult!;
+  return (
+    <div className="modal-wrap">
+      <div className={'modal event ' + (r.good ? 'good' : 'bad')}>
+        <div className="eyebrow">{r.good ? 'Удача' : 'Не повезло'}</div>
+        <p className="result-text">{r.text}</p>
+        <button className="btn btn-accent btn-big" onClick={() => { game.dismissCardResult(); (r.good ? sfx.reward : sfx.error)(); }}>Дальше</button>
       </div>
     </div>
   );
@@ -273,22 +251,24 @@ function ScamModal() {
 function Settings({ onClose }: { onClose: () => void }) {
   const s = useGame();
   const [confirm, setConfirm] = useState(false);
-  const hrs = Math.floor(s.stats.playSec / 3600);
+  const st = s.stats;
+  const hrs = Math.floor(st.playSec / 3600);
   return (
     <div className="modal-wrap" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="card-head"><h3>Настройки</h3><button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon.close /></button></div>
+        <div className="card-head"><h3>Настройки и статистика</h3><button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon.close /></button></div>
         <label className="toggle"><input id="sound-toggle" type="checkbox" checked={s.sound} onChange={() => game.toggleSound()} /> Звуки</label>
         <div className="away-rows">
-          <div><span>Время в игре</span><b className="num">{hrs} ч {Math.floor((s.stats.playSec % 3600) / 60)} мин</b></div>
-          <div><span>Тапов</span><b className="num">{s.stats.taps}</b></div>
-          <div><span>Сделок</span><b className="num">{s.stats.trades}</b></div>
-          <div><span>Прибыль на сделках</span><b className="num">{fmtUsd(s.stats.realized)}</b></div>
-          <div><span>Лучшая сделка</span><b className="num">{fmtUsd(s.stats.bestTrade)}</b></div>
-          <div><span>Пассивный доход</span><b className="num">{fmtUsd(incomePerSec(s))}/сек</b></div>
-          <div><span>Мошенников распознано</span><b className="num">{s.stats.scamsRejected}</b></div>
+          <div><span>Время в игре</span><b className="num">{hrs} ч {Math.floor((st.playSec % 3600) / 60)} мин</b></div>
+          <div><span>Сделок / в плюс</span><b className="num">{st.trades} / {st.wins}</b></div>
+          <div><span>Лучшая сделка</span><b className="num">{fmtUsd(st.bestTrade)}</b></div>
+          <div><span>Ликвидаций</span><b className="num">{st.liqs}</b></div>
+          <div><span>Лучшая серия в «Прогнозе»</span><b className="num">{st.predBestStreak}</b></div>
+          <div><span>Пампов с прибылью</span><b className="num">{st.pumpsWon} из {st.pumpsJoined}</b></div>
+          <div><span>Тапов</span><b className="num">{st.taps}</b></div>
+          <div><span>Алмазов заработано</span><b className="num">{st.gemsEarned}</b></div>
         </div>
-        <p className="muted small">Это учебная игра. Цены генерирует симулятор, они не связаны с реальным рынком. Ничто здесь не является финансовым советом.</p>
+        <p className="muted small">Игра. Цены генерирует симулятор и не связаны с реальным рынком.</p>
         {confirm ? (
           <div className="row-gap">
             <button className="btn btn-ghost grow" onClick={() => setConfirm(false)}>Оставить</button>

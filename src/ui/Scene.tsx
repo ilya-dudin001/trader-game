@@ -103,7 +103,7 @@ export function Scene({ s, typing }: { s: GameState; typing: boolean }) {
   const lvl = s.baseLevel;
   const it = (id: string) => (s.items[id] ?? 0) > 0;
   const rack = it('consult');
-  const bots = Math.min(s.bots.length, 4);
+  const bots = Math.min(s.hires.length, 4);
   const winW = lvl >= 2 ? 64 : 52;
   const led = lvl >= 3 ? AMBER : '#4C8DFF';
   const tickerText = (['BTC', 'ETH', 'SOL', 'DOGE'] as CoinId[])
@@ -191,7 +191,7 @@ export function Scene({ s, typing }: { s: GameState; typing: boolean }) {
       <ellipse cx="180" cy="100" rx="130" ry="70" fill="url(#screenlight)" />
 
       {/* мониторы: их становится больше с каждым переездом */}
-      {s.features.exchange || lvl > 0 ? (
+      {s.stats.opened > 0 || lvl > 0 ? (
         <g>
           {lvl >= 4 && <BookScreen s={s} x={86} y={36} w={52} h={36} />}
           {lvl >= 3 && (

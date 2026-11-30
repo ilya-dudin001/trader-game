@@ -1,141 +1,166 @@
-import { COIN_IDS, createMarket, type CoinId, type MarketState, type NewsItem } from './market';
+import { createMarket, type CoinId, type MarketState, type NewsItem } from './market';
 
-export type Feature =
-  | 'exchange' | 'charts' | 'skills' | 'news' | 'orders' | 'alts' | 'bots' | 'dca' | 'grid' | 'trend' | 'ma' | 'scams';
+export type Side = 'long' | 'short';
 
-export interface Holding { qty: number; cost: number } // cost — сколько $ всего потрачено (с комиссией)
-
-export type OrderKind = 'limit' | 'stop';
-export interface Order {
+export interface Position {
   id: number;
   coin: CoinId;
-  side: 'buy' | 'sell';
-  kind: OrderKind;
-  price: number;
-  qty: number; // для покупки — сколько монет купить
-  reserved: number; // $ (покупка) или монеты (продажа), заблокированные под ордер
-  cost: number; // для продажи — себестоимость зарезервированных монет
+  side: Side;
+  margin: number; // свои деньги в сделке
+  lev: number; // плечо
+  entry: number;
   tick: number;
 }
 
-export interface Trade {
+export interface ClosedTrade {
   id: number;
+  coin: CoinId;
+  side: Side;
+  lev: number;
+  pnl: number;
+  pct: number; // от маржи
+  how: 'закрыта' | 'ликвидация' | 'страховка';
   tick: number;
-  coin: CoinId;
-  side: 'buy' | 'sell';
-  qty: number;
-  price: number;
-  fee: number;
-  pnl?: number;
-  how: string; // «рыночный», «лимитный», «стоп-лосс», «тейк-профит»
 }
 
-export type BotType = 'dca' | 'grid' | 'trend';
-export interface Bot {
+export type StyleId = 'careful' | 'scalper' | 'hype' | 'bear';
+
+export interface Hire {
   id: number;
-  type: BotType;
-  coin: CoinId;
-  cash: number;
-  qty: number;
-  invested: number;
-  trades: number;
-  created: number;
-  // DCA
-  slice?: number;
-  nextBuy?: number;
-  // Сетка
-  low?: number;
-  high?: number;
-  levels?: number;
-  lastLevel?: number;
-  // Тренд
-  inPos?: boolean;
+  name: string;
+  animal: number;
+  style: StyleId;
+  stars: number;
+  level: number;
+  capital: number;
+  deposit: number; // сколько всего вложено игроком (минус выведенное)
+  history: number[]; // капитал раз в 15 тиков — для мини-графика
 }
 
-export interface Scam { kind: number; until: number }
+export interface Candidate { name: string; animal: number; style: StyleId; stars: number }
+
+export interface Pump {
+  name: string;
+  start: number; // тик начала
+  life: number;
+  peakAt: number;
+  peakMult: number;
+  price: number;
+  peakPrice: number;
+  history: number[];
+  qty: number;
+  spent: number;
+  got: number;
+}
+
+export interface Prediction { coin: CoinId; dir: 1 | -1; stake: number; startPrice: number; endTick: number }
+
+export interface Task { id: number; key: keyof Stats; n: number; base: number; gems: number; xp: number; claimed: boolean }
+
+export type BoostId = 'coffee' | 'overtime' | 'team' | 'insight' | 'shield';
 
 export interface Stats {
   taps: number;
   tapEarned: number;
+  itemsBought: number;
+  opened: number;
   trades: number;
-  buys: number;
-  sells: number;
-  boughtUsd: number;
-  profitable: number;
-  realized: number;
+  wins: number;
+  shortsWon: number;
+  levTrades: number;
+  liqs: number;
+  profit: number; // сумма прибыльных сделок
   bestTrade: number;
-  limitBuyFilled: number;
-  limitSellFilled: number;
-  stopPlaced: number;
-  stopFilled: number;
-  tf1h: number;
-  maxHeld: number;
-  botsLaunched: Record<BotType, number>;
-  botRealized: number;
-  scamsRejected: number;
-  scamsAccepted: number;
+  predPlayed: number;
+  predWins: number;
+  predBestStreak: number;
+  pumpsJoined: number;
+  pumpsWon: number;
+  pumpProfit: number;
+  cardsPlayed: number;
+  hiresTotal: number;
+  teamProfit: number;
+  tasksDone: number;
+  gemsEarned: number;
   maxWorth: number;
-  repProfit: number; // прибыль от сделок и ботов для репутации
   playSec: number;
 }
 
 export interface GameState {
-  v: 1;
+  v: 2;
   lastTickAt: number;
   cash: number;
-  knowledge: number;
+  gems: number;
+  xp: number;
+  level: number;
   items: Record<string, number>;
   baseLevel: number;
-  skills: Record<string, boolean>;
-  holdings: Record<CoinId, Holding>;
-  orders: Order[];
-  trades: Trade[];
-  bots: Bot[];
+  positions: Position[];
+  closed: ClosedTrade[];
   market: MarketState;
   news: NewsItem[];
-  features: Partial<Record<Feature, boolean>>;
-  chapter: number; // индекс текущей главы
-  lessonSeen: Record<number, boolean>;
-  claimed: Record<string, boolean>;
-  quiz: Record<string, number>; // id вопроса -> выбранный ответ
+  hires: Hire[];
+  candidates: Candidate[];
+  candidatesAt: number;
+  pump: Pump | null;
+  nextPumpIn: number;
+  pred: Prediction | null;
+  predStreak: number;
+  card: number | null;
+  nextCardIn: number;
+  tasks: Task[];
+  tasksAt: number;
+  boosts: Partial<Record<BoostId, number>>; // тик окончания
+  shields: number;
+  npcBeaten: Record<number, boolean>;
+  tutorial: number;
+  levelSeen: number;
   stats: Stats;
-  scam: Scam | null;
-  nextScamIn: number;
   coin: CoinId;
-  tf: number; // таймфрейм в базовых свечах (1 = 5м)
+  tf: number;
   sound: boolean;
   nextId: number;
 }
 
-export function newGame(now = Date.now()): GameState {
-  const holdings = {} as Record<CoinId, Holding>;
-  for (const id of COIN_IDS) holdings[id] = { qty: 0, cost: 0 };
+export function newStats(): Stats {
   return {
-    v: 1,
+    taps: 0, tapEarned: 0, itemsBought: 0, opened: 0, trades: 0, wins: 0, shortsWon: 0, levTrades: 0, liqs: 0,
+    profit: 0, bestTrade: 0, predPlayed: 0, predWins: 0, predBestStreak: 0, pumpsJoined: 0, pumpsWon: 0, pumpProfit: 0,
+    cardsPlayed: 0, hiresTotal: 0, teamProfit: 0, tasksDone: 0, gemsEarned: 0, maxWorth: 0, playSec: 0,
+  };
+}
+
+export function newGame(now = Date.now()): GameState {
+  return {
+    v: 2,
     lastTickAt: now,
     cash: 0,
-    knowledge: 0,
+    gems: 0,
+    xp: 0,
+    level: 1,
     items: {},
     baseLevel: 0,
-    skills: {},
-    holdings,
-    orders: [],
-    trades: [],
-    bots: [],
+    positions: [],
+    closed: [],
     market: createMarket((now % 2147483647) | 0),
     news: [],
-    features: {},
-    chapter: 0,
-    lessonSeen: {},
-    claimed: {},
-    quiz: {},
-    stats: {
-      taps: 0, tapEarned: 0, trades: 0, buys: 0, sells: 0, boughtUsd: 0, profitable: 0, realized: 0, bestTrade: 0,
-      limitBuyFilled: 0, limitSellFilled: 0, stopPlaced: 0, stopFilled: 0, tf1h: 0, maxHeld: 0,
-      botsLaunched: { dca: 0, grid: 0, trend: 0 }, botRealized: 0, scamsRejected: 0, scamsAccepted: 0, maxWorth: 0, repProfit: 0, playSec: 0,
-    },
-    scam: null,
-    nextScamIn: 240,
+    hires: [],
+    candidates: [],
+    candidatesAt: -1e9,
+    pump: null,
+    nextPumpIn: 120,
+    pred: null,
+    predStreak: 0,
+    card: null,
+    nextCardIn: 90,
+    tasks: [],
+    tasksAt: -1e9,
+    boosts: {},
+    shields: 0,
+    npcBeaten: {},
+    tutorial: 0,
+    levelSeen: 1,
+    stats: newStats(),
     coin: 'BTC',
     tf: 1,
     sound: true,

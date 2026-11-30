@@ -42,6 +42,9 @@ export const Icon = {
       <path d="M20.5 9.5v5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   ),
+  flag: ({ size = 24 }: P) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M6 21V4" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /><path d="M7 4.5h11l-2.5 4 2.5 4H7z" fill="currentColor" /></svg>
+  ),
   close: ({ size = 20 }: P) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>
   ),
@@ -120,5 +123,46 @@ export function Hamster({ x, y, typing }: { x: number; y: number; typing: boolea
         </g>
       </g>
     </g>
+  );
+}
+
+const ANIMAL_LOOKS = [
+  { fur: '#9AA3B5', inner: '#E9ECF2', ear: 'round', mark: 'stripe' }, // барсук
+  { fur: '#F08A4B', inner: '#FFE3CC', ear: 'pointy', mark: 'none' }, // лиса
+  { fur: '#A77B5A', inner: '#F2DCC4', ear: 'spikes', mark: 'none' }, // ёж
+  { fur: '#8E95A6', inner: '#E4E7EE', ear: 'round', mark: 'mask' }, // енот
+  { fur: '#D9733F', inner: '#FBD9B9', ear: 'tuft', mark: 'none' }, // белка
+  { fur: '#F2C98A', inner: '#FFF1DA', ear: 'pointy', mark: 'none' }, // кот
+];
+
+/** Мордочка трейдера команды. */
+export function Animal({ kind, size = 40 }: { kind: number; size?: number }) {
+  const a = ANIMAL_LOOKS[kind % ANIMAL_LOOKS.length];
+  return (
+    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
+      <rect width="40" height="40" rx="9" fill="#171D29" />
+      {a.ear === 'round' && <g fill={a.fur}><circle cx="10" cy="11" r="5" /><circle cx="30" cy="11" r="5" /></g>}
+      {a.ear === 'pointy' && <g fill={a.fur}><path d="M6 17 9 4l9 8z" /><path d="M34 17 31 4l-9 8z" /></g>}
+      {a.ear === 'tuft' && <g fill={a.fur}><path d="M7 16 8 3l9 9z" /><path d="M33 16 32 3l-9 9z" /></g>}
+      {a.ear === 'spikes' && <path d="M5 22 7 9l4 5 3-8 4 6 2-8 2 8 4-6 3 8 4-5 2 13z" fill="#6B4C36" />}
+      <ellipse cx="20" cy="23" rx="13" ry="12" fill={a.fur} />
+      <ellipse cx="20" cy="27" rx="8" ry="6.5" fill={a.inner} />
+      {a.mark === 'stripe' && <path d="M18 11h4v12h-4z" fill="#F3F5F9" />}
+      {a.mark === 'mask' && <path d="M8 20q12-6 24 0v4q-12-4-24 0z" fill="#2B2D42" />}
+      <circle cx="15" cy="21" r="2" fill={a.mark === 'mask' ? '#fff' : '#2B2D42'} />
+      <circle cx="25" cy="21" r="2" fill={a.mark === 'mask' ? '#fff' : '#2B2D42'} />
+      <ellipse cx="20" cy="25.5" rx="2" ry="1.4" fill="#2B2D42" />
+    </svg>
+  );
+}
+
+/** Алмаз — внутриигровая валюта для бустов. */
+export function Gem({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 3h12l4 6-10 12L2 9z" fill="#5EC8F2" />
+      <path d="M2 9h20L12 21z" fill="#3BA6D9" />
+      <path d="M9 3l3 6 3-6" fill="#A6E4FA" />
+    </svg>
   );
 }

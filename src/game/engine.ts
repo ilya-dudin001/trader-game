@@ -1,17 +1,15 @@
 // Игровой цикл, сохранение, офлайн-прогресс и действия игрока.
-import { change24, COIN_IDS, tickMarket, type CoinId } from './market';
-import { BASES, incomePerSec, ITEMS, itemCost, offlineCapSec, SKILLS, tapValue } from './economy';
-import { newGame, type BotType, type GameState } from './state';
-import { CHAPTERS, chapterDone, SCAMS, unlockedChapter } from './chapters';
-import {
-  botProfitTotal, botsValue, cancelOrder, createBot, marketBuy, marketSell, netWorth, placeOrder, processOrders, stepBots, stopBot,
-  type Result,
-} from './trading';
+import { bidAsk, tickMarket, type CoinId } from './market';
+import { BASES, BOOSTS, boostOn, incomePerSec, ITEMS, itemCost, OFFLINE_CAP_SEC, tapValue, UNLOCKS, xpFor } from './economy';
+import { newGame, newStats, type BoostId, type GameState, type Side } from './state';
+import { checkLiquidations, closePosition, netWorth, openPosition, teamValue, type Result } from './trading';
+import { hireCost, MAX_TRAINER_LEVEL, rollCandidates, stepTeam, teamSlots, trainCost } from './team';
+import { CARDS, createPump, npcList, pumpCap, rollTasks, stepPump, TASK_TICKS, taskProgress, TUTORIAL, type CardOutcome } from './events';
 
-const SAVE_KEY = 'hamster-trader-save-v1';
+const SAVE_KEY = 'hamster-trader-save-v2';
 
 export interface Toast { id: number; text: string; kind: 'good' | 'bad' | 'info' }
-export interface AwaySummary { seconds: number; capped: boolean; income: number; worthBefore: number; worthAfter: number; botsDelta: number; filled: number }
+export interface AwaySummary { seconds: number; capped: boolean; income: number; teamDelta: number; worthBefore: number; worthAfter: number; liqs: number }
 
 type Listener = () => void;
 
@@ -20,6 +18,7 @@ class Game {
   version = 0;
   toasts: Toast[] = [];
   away: AwaySummary | null = null;
+  cardResult: CardOutcome | null = null;
   private listeners = new Set<Listener>();
   private toastId = 0;
   private lastSave = 0;
@@ -52,50 +51,96 @@ class Game {
     return r.ok;
   }
 
+  addXp(v: number) {
+    const s = this.state;
+    s.xp += v;
+    while (s.xp >= xpFor(s.level)) {
+      s.xp -= xpFor(s.level);
+      s.level++;
+      const g = 3 + s.level;
+      s.gems += g;
+      s.stats.gemsEarned += g;
+    }
+  }
+  addGems(v: number) {
+    this.state.gems += v;
+    this.state.stats.gemsEarned += v;
+  }
+
   // ---------- цикл ----------
   private tickOnce(online: boolean) {
     const s = this.state;
-    const news = tickMarket(s.market, s.skills.news ? 0 : 8);
-    if (s.features.news && news.length) {
-      s.news = [...news.reverse(), ...s.news].slice(0, 12);
+    const m = s.market;
+    const news = tickMarket(m, 0);
+    if (news.length) {
+      s.news = [...news.reverse(), ...s.news].slice(0, 10);
       if (online) for (const n of news) this.toast(`Новость: ${n.title}`, n.good ? 'good' : 'bad');
     }
-    const filled = processOrders(s);
-    if (online) for (const o of filled) this.toast(`Исполнен ордер: ${o.kind === 'stop' ? 'стоп-лосс' : o.side === 'buy' ? 'лимитная покупка' : 'тейк-профит'} ${o.coin}`, 'good');
-    stepBots(s);
+    for (const l of checkLiquidations(s)) {
+      if (online) this.toast(l.how === 'страховка' ? `Страховка спасла позицию ${l.p.coin}: маржа возвращена` : `Ликвидация ${l.p.coin} ×${l.p.lev}: маржа потеряна`, l.how === 'страховка' ? 'info' : 'bad');
+    }
+    stepTeam(s);
     s.cash += incomePerSec(s);
     s.stats.playSec++;
-    if (online && s.features.scams && !s.scam && --s.nextScamIn <= 0) {
-      s.scam = { kind: Math.floor(Math.random() * SCAMS.length), until: s.market.tick + 60 };
+
+    // «Прогноз»
+    if (s.pred && m.tick >= s.pred.endTick) this.resolvePrediction(online);
+
+    // пампы (только в игре, это активное событие)
+    if (s.pump) {
+      stepPump(s);
+      if (m.tick >= s.pump.start + s.pump.life) this.endPump();
+    } else if (online && s.level >= UNLOCKS.find((u) => u.key === 'pump')!.level && --s.nextPumpIn <= 0) {
+      s.pump = createPump(s);
+      this.toast(`Памп! $${s.pump.name} растёт — успей заработать`, 'good');
     }
-    if (s.scam && s.market.tick > s.scam.until) {
-      s.scam = null;
-      s.nextScamIn = 300 + Math.floor(Math.random() * 300);
+
+    // случайные события
+    if (online && !s.card && s.level >= 2 && s.tutorial >= 3 && --s.nextCardIn <= 0) {
+      s.card = Math.floor(Math.random() * CARDS.length);
     }
-    if (s.market.tick % 5 === 0) {
-      s.stats.maxWorth = Math.max(s.stats.maxWorth, netWorth(s));
-      s.stats.repProfit = s.stats.realized + botProfitTotal(s);
+
+    // задания смены и кандидаты в команду обновляются по времени
+    if (m.tick - s.tasksAt >= TASK_TICKS || !s.tasks.length) { s.tasks = rollTasks(s); s.tasksAt = m.tick; }
+    if (m.tick - s.candidatesAt >= 600) { s.candidates = rollCandidates(s); s.candidatesAt = m.tick; }
+
+    if (m.tick % 5 === 0) {
+      const w = netWorth(s);
+      s.stats.maxWorth = Math.max(s.stats.maxWorth, w);
+      for (const n of npcList(s)) {
+        if (!s.npcBeaten[n.i] && w > n.worth) {
+          s.npcBeaten[n.i] = true;
+          this.addGems(2);
+          if (online) this.toast(`Ты обогнал в рейтинге: ${n.name}! +2 алмаза`, 'good');
+        }
+      }
     }
-    return filled.length;
+    // первые шаги
+    const step = TUTORIAL[s.tutorial];
+    if (step && step.done(s)) {
+      s.cash += step.cash;
+      this.addXp(10);
+      s.tutorial++;
+    }
   }
 
-  /** Догоняем реальное время. Вызывается раз в секунду и при возвращении во вкладку. */
+  /** Догоняем реальное время. */
   advance(now = Date.now()) {
     const s = this.state;
     let due = Math.floor((now - s.lastTickAt) / 1000);
     if (due <= 0) return;
     if (due > 90) {
-      const cap = offlineCapSec(s);
-      const capped = due > cap;
-      due = Math.min(due, cap);
+      const capped = due > OFFLINE_CAP_SEC;
+      due = Math.min(due, OFFLINE_CAP_SEC);
       const worthBefore = netWorth(s);
-      const botsBefore = botsValue(s);
-      let filled = 0;
+      const teamBefore = teamValue(s);
+      const liqsBefore = s.stats.liqs;
       const ips = incomePerSec(s);
-      for (let i = 0; i < due; i++) filled += this.tickOnce(false);
+      if (s.pump) this.endPump();
+      for (let i = 0; i < due; i++) this.tickOnce(false);
       this.away = {
-        seconds: due, capped, income: ips * due, worthBefore, worthAfter: netWorth(s),
-        botsDelta: botsValue(s) - botsBefore, filled,
+        seconds: due, capped, income: ips * due, teamDelta: teamValue(s) - teamBefore,
+        worthBefore, worthAfter: netWorth(s), liqs: s.stats.liqs - liqsBefore,
       };
       s.lastTickAt = now;
     } else {
@@ -108,11 +153,8 @@ class Game {
 
   save() {
     this.lastSave = Date.now();
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(this.state));
-    } catch { /* хранилище недоступно — играем без сохранения */ }
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.state)); } catch { /* без сохранения */ }
   }
-
   reset() {
     try { localStorage.removeItem(SAVE_KEY); } catch { /* ничего */ }
     this.state = newGame();
@@ -120,7 +162,7 @@ class Game {
     this.emit();
   }
 
-  // ---------- действия ----------
+  // ---------- база ----------
   tap(): number {
     const s = this.state;
     const v = tapValue(s);
@@ -130,7 +172,6 @@ class Game {
     this.emit();
     return v;
   }
-
   buyItem(id: string, count: number) {
     const s = this.state;
     const def = ITEMS.find((d) => d.id === id)!;
@@ -139,119 +180,224 @@ class Game {
     if (s.cash < cost) return this.result({ ok: false, msg: 'Не хватает денег' });
     s.cash -= cost;
     s.items[id] = lvl + count;
+    s.stats.itemsBought += count;
+    this.addXp(count);
     this.emit();
     return true;
   }
-
   upgradeBase() {
     const s = this.state;
     const next = BASES[s.baseLevel + 1];
     if (!next) return false;
-    if (unlockedChapter(s) < next.chapter) return this.result({ ok: false, msg: 'Переезд откроется дальше по обучению' });
+    if (s.level < next.level) return this.result({ ok: false, msg: `Переезд откроется на ${next.level} уровне` });
     if (s.cash < next.cost) return this.result({ ok: false, msg: 'Не хватает денег на переезд' });
     s.cash -= next.cost;
     s.baseLevel++;
+    this.addXp(30);
     return this.result({ ok: true, msg: `Переезд: ${next.name}!` });
   }
 
-  buySkill(id: string) {
+  // ---------- торговля ----------
+  open(coin: CoinId, side: Side, margin: number, lev: number) {
+    return this.result(openPosition(this.state, coin, side, margin, lev));
+  }
+  close(id: number) {
     const s = this.state;
-    const def = SKILLS.find((d) => d.id === id)!;
-    if (s.skills[id]) return false;
-    if (def.req && !s.skills[def.req]) return this.result({ ok: false, msg: 'Сначала изучи предыдущий навык' });
-    if (s.knowledge < def.cost) return this.result({ ok: false, msg: 'Не хватает знаний' });
-    s.knowledge -= def.cost;
-    s.skills[id] = true;
-    return this.result({ ok: true, msg: `Навык «${def.name}» изучен` });
+    const p = s.positions.find((x) => x.id === id);
+    if (!p) return 0;
+    const pnl = closePosition(s, id);
+    const notional = p.margin * p.lev;
+    this.addXp(2 + Math.round(3 * Math.log10(1 + notional / 10)) + (pnl > 0 ? 3 : 0));
+    this.toast(`${pnl >= 0 ? 'Прибыль' : 'Убыток'} ${pnl >= 0 ? '+' : '−'}$${Math.abs(pnl).toFixed(2)}`, pnl >= 0 ? 'good' : 'bad');
+    this.emit();
+    return pnl;
   }
-
-  buy(coin: CoinId, usd: number) { return this.result(marketBuy(this.state, coin, usd)); }
-  sell(coin: CoinId, qty: number) { return this.result(marketSell(this.state, coin, qty)); }
-  order(coin: CoinId, side: 'buy' | 'sell', kind: 'limit' | 'stop', price: number, amount: number) {
-    return this.result(placeOrder(this.state, coin, side, kind, price, amount));
-  }
-  cancel(id: number) { cancelOrder(this.state, id); this.emit(); }
-  launchBot(type: BotType, coin: CoinId, capital: number) { return this.result(createBot(this.state, type, coin, capital)); }
-  removeBot(id: number) { return this.result(stopBot(this.state, id)); }
-
   setCoin(c: CoinId) { this.state.coin = c; this.emit(); }
-  setTf(tf: number) {
-    this.state.tf = tf;
-    if (tf === 12) this.state.stats.tf1h++;
-    this.emit();
-  }
-  toggleSound() { this.state.sound = !this.state.sound; this.emit(); }
+  setTf(tf: number) { this.state.tf = tf; this.emit(); }
 
-  // ---------- обучение ----------
-  /** Глава, урок которой ещё не показан (для модального окна совы). */
-  pendingLesson(): number | null {
+  // «Прогноз»: куда закроется цена через 10 секунд
+  predict(dir: 1 | -1, stake: number) {
     const s = this.state;
-    return s.lessonSeen[s.chapter] ? null : s.chapter;
-  }
-  finishLesson(i: number) {
-    const s = this.state;
-    if (!s.lessonSeen[i]) {
-      s.lessonSeen[i] = true;
-      for (const f of CHAPTERS[i].unlocks) s.features[f] = true;
-      s.knowledge += 2;
-    }
+    if (s.pred) return false;
+    stake = Math.min(stake, s.cash);
+    if (stake < 1) return this.result({ ok: false, msg: 'Нужно хотя бы $1' });
+    s.cash -= stake;
+    s.pred = { coin: s.coin, dir, stake, startPrice: s.market.coins[s.coin].price, endTick: s.market.tick + 10 };
+    s.stats.predPlayed++;
     this.emit();
+    return true;
   }
-  claim(questId: string) {
+  private resolvePrediction(online: boolean) {
     const s = this.state;
-    const ch = CHAPTERS[s.chapter];
-    const q = ch?.quests.find((x) => x.id === questId);
-    if (!q || s.claimed[q.id]) return;
-    const [v, t] = q.progress(s);
-    if (v < t) return;
-    s.claimed[q.id] = true;
-    s.knowledge += q.know;
-    if (q.cash) s.cash += q.cash;
-    this.toast(`Награда: +${q.know} знаний${q.cash ? ` и +$${q.cash}` : ''}`, 'good');
-    this.checkChapter();
-    this.emit();
-  }
-  answer(qid: string, idx: number) {
-    const s = this.state;
-    if (s.quiz[qid] !== undefined) return;
-    s.quiz[qid] = idx;
-    const q = CHAPTERS.flatMap((c) => c.quiz).find((x) => x.id === qid);
-    if (q && q.correct === idx) s.knowledge += 5;
-    this.checkChapter();
-    this.emit();
-  }
-  private checkChapter() {
-    const s = this.state;
-    if (chapterDone(s, s.chapter) && s.chapter < CHAPTERS.length - 1) {
-      s.chapter++;
-      this.toast(`Новая глава: «${CHAPTERS[s.chapter].title}»`, 'good');
-    }
-  }
-
-  resolveScam(accept: boolean) {
-    const s = this.state;
-    if (!s.scam) return;
-    const def = SCAMS[s.scam.kind];
-    if (accept) {
-      const loss = s.cash * def.lossShare;
-      s.cash -= loss;
-      for (const id of COIN_IDS) {
-        const h = s.holdings[id];
-        h.qty *= 1 - def.lossShare;
-        h.cost *= 1 - def.lossShare;
-      }
-      s.stats.scamsAccepted++;
-      this.toast(`Ты потерял ${Math.round(def.lossShare * 100)}% денег и монет. ${def.lesson}`, 'bad');
+    const p = s.pred!;
+    const now = s.market.coins[p.coin].price;
+    const win = (now - p.startPrice) * p.dir > 0;
+    s.pred = null;
+    if (win) {
+      s.cash += p.stake * 1.9;
+      s.predStreak++;
+      s.stats.predWins++;
+      s.stats.predBestStreak = Math.max(s.stats.predBestStreak, s.predStreak);
+      this.addXp(3);
+      const bonus = s.predStreak === 3 ? 1 : s.predStreak === 5 ? 3 : s.predStreak === 10 ? 10 : s.predStreak > 10 && s.predStreak % 5 === 0 ? 5 : 0;
+      if (bonus) this.addGems(bonus);
+      if (online) this.toast(`Угадал! +$${(p.stake * 0.9).toFixed(2)}${bonus ? `, серия ${s.predStreak}: +${bonus} алмазов` : ''}`, 'good');
     } else {
-      s.stats.scamsRejected++;
-      s.knowledge += 3;
-      this.toast(`Верно! +3 знания. ${def.lesson}`, 'good');
+      if (online) this.toast(`Не угадал. Серия ${s.predStreak} сброшена`, 'bad');
+      s.predStreak = 0;
     }
-    s.scam = null;
-    s.nextScamIn = 400 + Math.floor(Math.random() * 400);
+  }
+
+  // пампы
+  pumpBuy(usdAmount: number) {
+    const s = this.state;
+    const p = s.pump;
+    if (!p) return false;
+    const room = pumpCap(s) - p.spent;
+    const v = Math.min(usdAmount, s.cash, room);
+    if (v < 1) return this.result({ ok: false, msg: room < 1 ? 'Лимит на памп исчерпан' : 'Не хватает денег' });
+    s.cash -= v;
+    p.qty += (v * 0.98) / p.price; // 2% — проскальзывание на мемкоине
+    if (!p.spent) s.stats.pumpsJoined++;
+    p.spent += v;
+    this.emit();
+    return true;
+  }
+  pumpSell() {
+    const s = this.state;
+    const p = s.pump;
+    if (!p || p.qty <= 0) return false;
+    const v = p.qty * p.price * 0.98;
+    s.cash += v;
+    p.got += v;
+    p.qty = 0;
+    this.toast(`Продано $${p.name} на $${v.toFixed(2)}`, 'good');
+    this.emit();
+    return true;
+  }
+  private endPump() {
+    const s = this.state;
+    const p = s.pump!;
+    if (p.qty > 0) { const v = p.qty * p.price * 0.98; s.cash += v; p.got += v; p.qty = 0; }
+    if (p.spent > 0) {
+      const profit = p.got - p.spent;
+      s.stats.pumpProfit += profit;
+      if (profit > 0) { s.stats.pumpsWon++; this.addXp(15); }
+      this.toast(`Памп $${p.name} закончился: ${profit >= 0 ? '+' : '−'}$${Math.abs(profit).toFixed(2)}`, profit >= 0 ? 'good' : 'bad');
+    }
+    s.pump = null;
+    s.nextPumpIn = 240 + Math.floor(Math.random() * 240);
+  }
+
+  // события
+  chooseCard(choice: number) {
+    const s = this.state;
+    if (s.card === null) return;
+    this.cardResult = CARDS[s.card].choices[choice].run(s);
+    s.card = null;
+    s.stats.cardsPlayed++;
+    this.addXp(5);
+    s.nextCardIn = 200 + Math.floor(Math.random() * 240);
     this.emit();
   }
+  dismissCardResult() { this.cardResult = null; this.emit(); }
+
+  // задания
+  claimTask(id: number) {
+    const s = this.state;
+    const t = s.tasks.find((x) => x.id === id);
+    if (!t || t.claimed || taskProgress(s, t) < t.n) return;
+    t.claimed = true;
+    this.addGems(t.gems);
+    this.addXp(t.xp);
+    s.stats.tasksDone++;
+    this.toast(`Задание выполнено: +${t.gems} алмазов, +${t.xp} опыта`, 'good');
+    if (s.tasks.every((x) => x.claimed)) { s.tasks = rollTasks(s); s.tasksAt = s.market.tick; }
+    this.emit();
+  }
+  rerollTasks() {
+    const s = this.state;
+    if (s.gems < 2) return this.result({ ok: false, msg: 'Нужно 2 алмаза' });
+    s.gems -= 2;
+    s.tasks = rollTasks(s);
+    s.tasksAt = s.market.tick;
+    this.emit();
+    return true;
+  }
+
+  // команда
+  hire(idx: number) {
+    const s = this.state;
+    const c = s.candidates[idx];
+    if (!c) return false;
+    if (s.hires.length >= teamSlots(s)) return this.result({ ok: false, msg: 'Нет свободных мест — переезжай в помещение побольше' });
+    const cost = hireCost(s, c.stars);
+    if (s.cash < cost) return this.result({ ok: false, msg: 'Не хватает денег на найм' });
+    s.cash -= cost;
+    s.hires.push({ id: s.nextId++, ...c, level: 1, capital: 0, deposit: 0, history: [] });
+    s.candidates.splice(idx, 1);
+    s.stats.hiresTotal++;
+    this.addXp(10);
+    return this.result({ ok: true, msg: `${c.name} в команде! Выдай капитал, чтобы начать торговлю` });
+  }
+  fund(id: number, amount: number) {
+    const s = this.state;
+    const h = s.hires.find((x) => x.id === id);
+    if (!h) return;
+    if (amount > 0) {
+      const v = Math.min(amount, s.cash);
+      s.cash -= v; h.capital += v; h.deposit += v;
+    } else {
+      const v = Math.min(-amount, h.capital);
+      h.capital -= v; s.cash += v; h.deposit = Math.max(0, h.deposit - v);
+    }
+    this.emit();
+  }
+  train(id: number) {
+    const s = this.state;
+    const h = s.hires.find((x) => x.id === id);
+    if (!h || h.level >= MAX_TRAINER_LEVEL) return false;
+    const cost = trainCost(h);
+    if (s.cash < cost) return this.result({ ok: false, msg: 'Не хватает денег на обучение' });
+    s.cash -= cost;
+    h.level++;
+    this.addXp(5);
+    return this.result({ ok: true, msg: `${h.name}: уровень ${h.level}` });
+  }
+  fire(id: number) {
+    const s = this.state;
+    const i = s.hires.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    s.cash += s.hires[i].capital;
+    s.hires.splice(i, 1);
+    this.emit();
+  }
+  refreshCandidates() {
+    const s = this.state;
+    if (s.gems < 3) return this.result({ ok: false, msg: 'Нужно 3 алмаза' });
+    s.gems -= 3;
+    s.candidates = rollCandidates(s);
+    s.candidatesAt = s.market.tick;
+    this.emit();
+    return true;
+  }
+
+  // бусты
+  buyBoost(id: BoostId) {
+    const s = this.state;
+    const d = BOOSTS.find((b) => b.id === id)!;
+    if (s.gems < d.gems) return this.result({ ok: false, msg: 'Не хватает алмазов' });
+    s.gems -= d.gems;
+    if (id === 'shield') s.shields++;
+    else s.boosts[id] = Math.max(s.boosts[id] ?? 0, s.market.tick) + d.ticks;
+    return this.result({ ok: true, msg: `${d.name} активирован` });
+  }
+  boostLeft(id: BoostId) { return boostOn(this.state, id) ? this.state.boosts[id]! - this.state.market.tick : 0; }
+
   dismissAway() { this.away = null; this.emit(); }
+  seeLevel() { this.state.levelSeen = this.state.level; this.emit(); }
+  toggleSound() { this.state.sound = !this.state.sound; this.emit(); }
+  priceOf(c: CoinId) { return bidAsk(this.state.market, c); }
 }
 
 function load(): GameState | null {
@@ -259,15 +405,12 @@ function load(): GameState | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as GameState;
-    if (s.v !== 1) return null;
-    return { ...newGame(), ...s, stats: { ...newGame().stats, ...s.stats } };
+    if (s.v !== 2) return null;
+    return { ...newGame(), ...s, stats: { ...newStats(), ...s.stats } };
   } catch {
     return null;
   }
 }
 
 export const game = new Game();
-export { change24 };
-
-// Для отладки из консоли браузера
 (globalThis as unknown as { __game: Game }).__game = game;

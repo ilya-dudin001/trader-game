@@ -1,41 +1,25 @@
-// Tycoon-часть: подработка, улучшения базы, навыки.
-import type { GameState } from './state';
+// Tycoon-часть, уровни трейдера, бусты.
+import type { BoostId, GameState } from './state';
 
-export interface ItemDef {
-  id: string;
-  name: string;
-  desc: string;
-  base: number;
-  growth: number;
-  tap?: number;
-  ips?: number;
-  baseReq: number;
-  rep?: boolean; // доход зависит от репутации трейдера
-}
+export interface ItemDef { id: string; name: string; desc: string; base: number; growth: number; tap?: number; ips?: number; baseReq: number }
 
 export const ITEMS: ItemDef[] = [
   { id: 'laptop', name: 'Ноутбук', desc: 'Больше заказов за каждый тап', base: 10, growth: 1.17, tap: 1, baseReq: 0 },
-  { id: 'freelance', name: 'Фриланс', desc: 'Мелкие заказы приносят деньги сами', base: 35, growth: 1.15, ips: 0.3, baseReq: 0 },
-  { id: 'blog', name: 'Крипто-блог', desc: 'Пишешь о том, чему научился', base: 450, growth: 1.15, ips: 1.2, baseReq: 1, rep: true },
-  { id: 'course', name: 'Курсы для новичков', desc: 'Учишь других не бояться графиков', base: 3000, growth: 1.15, ips: 6, baseReq: 2, rep: true },
-  { id: 'consult', name: 'Консалтинг', desc: 'Помогаешь компаниям с криптоплатежами', base: 35000, growth: 1.15, ips: 30, baseReq: 3, rep: true },
-  { id: 'podcast', name: 'Подкаст о рынках', desc: 'Тысячи слушателей и спонсоры', base: 450000, growth: 1.15, ips: 150, baseReq: 4, rep: true },
+  { id: 'freelance', name: 'Фриланс', desc: 'Мелкие заказы приносят деньги сами', base: 35, growth: 1.15, ips: 0.4, baseReq: 0 },
+  { id: 'blog', name: 'Крипто-блог', desc: 'Подписчики, реклама, донаты', base: 450, growth: 1.15, ips: 2.5, baseReq: 1 },
+  { id: 'course', name: 'Курс «Хомяк-миллионер»', desc: 'Продаётся сам, пока ты торгуешь', base: 4000, growth: 1.15, ips: 14, baseReq: 2 },
+  { id: 'consult', name: 'Консалтинг', desc: 'Компании платят за советы', base: 45000, growth: 1.15, ips: 80, baseReq: 3 },
+  { id: 'podcast', name: 'Подкаст о рынках', desc: 'Спонсоры и миллионы прослушиваний', base: 600000, growth: 1.15, ips: 500, baseReq: 4 },
 ];
 
-// chapter — с какой главы обучения доступен переезд (7 = все главы пройдены)
+// level — уровень трейдера, с которого можно переехать; slots — места для трейдеров команды
 export const BASES = [
-  { name: 'Комната в общаге', cost: 0, mult: 1, slots: 1, chapter: 0 },
-  { name: 'Съёмная квартира', cost: 1500, mult: 1.5, slots: 2, chapter: 3 },
-  { name: 'Место в коворкинге', cost: 20000, mult: 2, slots: 3, chapter: 5 },
-  { name: 'Свой офис', cost: 150000, mult: 3, slots: 4, chapter: 6 },
-  { name: 'Этаж в небоскрёбе', cost: 1.5e6, mult: 5, slots: 6, chapter: 7 },
+  { name: 'Комната в общаге', cost: 0, mult: 1, slots: 1, level: 1 },
+  { name: 'Съёмная квартира', cost: 1500, mult: 1.5, slots: 2, level: 4 },
+  { name: 'Место в коворкинге', cost: 20000, mult: 2, slots: 3, level: 7 },
+  { name: 'Свой офис', cost: 200000, mult: 3, slots: 4, level: 10 },
+  { name: 'Этаж в небоскрёбе', cost: 2.5e6, mult: 5, slots: 6, level: 14 },
 ];
-
-/** Репутация трейдера: доход от блога, курсов и т. п. растёт вместе с прибылью от торговли. */
-export function reputation(s: GameState): number {
-  const p = Math.max(0, s.stats.repProfit);
-  return 1 + 0.5 * Math.log10(1 + p / 50);
-}
 
 export const MILESTONES = [10, 25, 50, 100];
 export const milestoneMult = (lvl: number) => 2 ** MILESTONES.filter((x) => lvl >= x).length;
@@ -46,42 +30,68 @@ export function itemCost(def: ItemDef, level: number, n = 1): number {
   return (def.base * g ** level * (g ** n - 1)) / (g - 1);
 }
 
+export const boostOn = (s: GameState, id: BoostId) => (s.boosts[id] ?? 0) > s.market.tick;
+
 export function incomePerSec(s: GameState): number {
   let sum = 0;
-  const rep = reputation(s);
   for (const d of ITEMS) {
     const lvl = s.items[d.id] ?? 0;
-    if (d.ips && lvl) sum += d.ips * lvl * milestoneMult(lvl) * (d.rep ? rep : 1);
+    if (d.ips && lvl) sum += d.ips * lvl * milestoneMult(lvl);
   }
-  return sum * BASES[s.baseLevel].mult;
+  sum *= BASES[s.baseLevel].mult * (1 + 0.03 * (s.level - 1));
+  return boostOn(s, 'overtime') ? sum * 2 : sum;
 }
 
 export function tapValue(s: GameState): number {
   const lvl = s.items.laptop ?? 0;
-  let v = (1 + lvl * milestoneMult(lvl)) * BASES[s.baseLevel].mult;
-  if (s.skills.tap1) v *= 1.5;
-  if (s.skills.tap2) v *= 2;
-  return v + incomePerSec(s) * 0.05;
+  let v = (1 + lvl * milestoneMult(lvl)) * BASES[s.baseLevel].mult + incomePerSec(s) * 0.05;
+  if (boostOn(s, 'coffee')) v *= 3;
+  return v;
 }
 
-// ---------- Навыки (покупаются за «знания») ----------
-export interface SkillDef { id: string; name: string; desc: string; cost: number; req?: string }
-export const SKILLS: SkillDef[] = [
-  { id: 'eye', name: 'Чтение рынка', desc: 'Показывает текущий режим рынка: рост, падение, боковик или шторм', cost: 12 },
-  { id: 'tap1', name: 'Быстрые пальцы', desc: 'Доход с тапа ×1,5', cost: 10 },
-  { id: 'fee1', name: 'VIP-1 на бирже', desc: 'Комиссии ниже: тейкер 0,08%, мейкер 0,04%', cost: 15 },
-  { id: 'night1', name: 'Ночная смена', desc: 'Прогресс без игры копится до 6 часов (было 2)', cost: 20 },
-  { id: 'news', name: 'Нюх на новости', desc: 'Новости видны сразу, а не когда рынок уже отреагировал', cost: 25 },
-  { id: 'botopt', name: 'Оптимизация ботов', desc: 'Боты платят вдвое меньшую комиссию', cost: 30 },
-  { id: 'tap2', name: 'Железные пальцы', desc: 'Ещё ×2 к доходу с тапа', cost: 35, req: 'tap1' },
-  { id: 'fee2', name: 'VIP-2 на бирже', desc: 'Тейкер 0,05%, мейкер 0,02%', cost: 40, req: 'fee1' },
-  { id: 'night2', name: 'Круглосуточно', desc: 'Прогресс без игры копится до 12 часов', cost: 45, req: 'night1' },
+// ---------- уровни трейдера ----------
+export const xpFor = (level: number) => Math.round(40 * 1.4 ** (level - 1));
+
+export interface Unlock { level: number; key: string; text: string }
+export const UNLOCKS: Unlock[] = [
+  { level: 1, key: 'btc', text: 'Торговля BTC в лонг' },
+  { level: 2, key: 'predict', text: 'Мини-игра «Прогноз»' },
+  { level: 2, key: 'cards', text: 'Случайные события' },
+  { level: 3, key: 'short', text: 'Шорт: заработок на падении' },
+  { level: 3, key: 'ETH', text: 'Монета ETH' },
+  { level: 4, key: 'team', text: 'Команда трейдеров' },
+  { level: 4, key: 'x2', text: 'Плечо ×2' },
+  { level: 5, key: 'pump', text: 'Пампы мемкоинов' },
+  { level: 5, key: 'SOL', text: 'Монета SOL' },
+  { level: 6, key: 'x5', text: 'Плечо ×5' },
+  { level: 6, key: 'slot2', text: 'Вторая позиция одновременно' },
+  { level: 7, key: 'DOGE', text: 'Монета DOGE' },
+  { level: 8, key: 'x10', text: 'Плечо ×10' },
+  { level: 9, key: 'slot3', text: 'Третья позиция одновременно' },
+  { level: 11, key: 'x25', text: 'Плечо ×25' },
+  { level: 12, key: 'slot4', text: 'Четвёртая позиция одновременно' },
+];
+export const has = (s: GameState, key: string) => {
+  if (key === 'BTC') return true;
+  const u = UNLOCKS.find((x) => x.key === key);
+  return !!u && s.level >= u.level;
+};
+export const unlockLevel = (key: string) => UNLOCKS.find((x) => x.key === key)?.level ?? 1;
+export const LEVERAGES = [1, 2, 5, 10, 25];
+export const levAllowed = (s: GameState, lev: number) => lev === 1 || has(s, 'x' + lev);
+export const posSlots = (s: GameState) => 1 + ['slot2', 'slot3', 'slot4'].filter((k) => has(s, k)).length;
+
+export const TITLES = ['Хомяк-новичок', 'Хомяк с графиком', 'Дневной трейдер', 'Охотник за свечами', 'Скальпер', 'Свинг-трейдер', 'Знаток пампов', 'Управляющий', 'Акула рынка', 'Кит', 'Легенда OWLEX'];
+export const title = (level: number) => TITLES[Math.min(TITLES.length - 1, Math.floor((level - 1) / 2))];
+
+// ---------- бусты за алмазы ----------
+export interface BoostDef { id: BoostId; name: string; desc: string; gems: number; ticks: number }
+export const BOOSTS: BoostDef[] = [
+  { id: 'coffee', name: 'Двойной эспрессо', desc: 'Тапы приносят ×3', gems: 4, ticks: 300 },
+  { id: 'overtime', name: 'Овертайм', desc: 'Пассивный доход ×2', gems: 8, ticks: 600 },
+  { id: 'team', name: 'Мотивация команды', desc: 'Доходность команды ×2', gems: 10, ticks: 600 },
+  { id: 'insight', name: 'Чуйка', desc: 'Видно настроение рынка: рост, падение, боковик или шторм', gems: 6, ticks: 600 },
+  { id: 'shield', name: 'Страховка', desc: 'Следующая ликвидация вернёт всю маржу', gems: 12, ticks: 0 },
 ];
 
-export function fees(s: GameState) {
-  if (s.skills.fee2) return { taker: 0.0005, maker: 0.0002 };
-  if (s.skills.fee1) return { taker: 0.0008, maker: 0.0004 };
-  return { taker: 0.001, maker: 0.0005 };
-}
-
-export const offlineCapSec = (s: GameState) => (s.skills.night2 ? 12 : s.skills.night1 ? 6 : 2) * 3600;
+export const OFFLINE_CAP_SEC = 8 * 3600;

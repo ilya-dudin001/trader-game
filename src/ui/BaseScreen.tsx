@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { game } from '../game/engine';
-import { BASES, incomePerSec, ITEMS, itemCost, milestoneMult, nextMilestone, reputation, tapValue } from '../game/economy';
-import { CHAPTERS, unlockedChapter } from '../game/chapters';
+import { BASES, boostOn, incomePerSec, ITEMS, itemCost, milestoneMult, nextMilestone, tapValue } from '../game/economy';
 import { fmtUsd } from '../game/trading';
 import { useGame } from './useGame';
 import { Scene } from './Scene';
@@ -31,7 +30,7 @@ export function BaseScreen() {
   };
 
   const next = BASES[s.baseLevel + 1];
-  const moveLocked = next && unlockedChapter(s) < next.chapter;
+  const moveLocked = next && s.level < next.level;
 
   return (
     <div className="screen base-grid">
@@ -46,9 +45,9 @@ export function BaseScreen() {
       </div>
 
       <div className="income-row">
-        <div><span className="label">За тап</span><b className="num">{fmtUsd(tapValue(s))}</b></div>
-        <div><span className="label">Пассивно</span><b className="num">{fmtUsd(ips)}/с</b></div>
-        <div title="Растёт от прибыли на сделках и ботах. Умножает доход блога, курсов, консалтинга и подкаста."><span className="label">Репутация</span><b className="num">×{reputation(s).toFixed(2).replace('.', ',')}</b></div>
+        <div><span className="label">За тап{boostOn(s, 'coffee') ? ' ×3' : ''}</span><b className={'num' + (boostOn(s, 'coffee') ? ' up' : '')}>{fmtUsd(tapValue(s))}</b></div>
+        <div><span className="label">Пассивно{boostOn(s, 'overtime') ? ' ×2' : ''}</span><b className={'num' + (boostOn(s, 'overtime') ? ' up' : '')}>{fmtUsd(ips)}/с</b></div>
+        <div title="Каждый уровень трейдера добавляет 3% к пассивному доходу"><span className="label">Бонус уровня</span><b className="num">+{(s.level - 1) * 3}%</b></div>
       </div>
 
       {next && (
@@ -58,8 +57,8 @@ export function BaseScreen() {
             <div className="title">{next.name}</div>
             <div className="sub">
               {moveLocked
-                ? next.chapter >= CHAPTERS.length ? 'Откроется после всех глав обучения' : `Откроется в главе ${next.chapter + 1} «${CHAPTERS[next.chapter].title}»`
-                : `Доход ×${next.mult}, слотов для ботов: ${next.slots}, новые улучшения`}
+                ? `Откроется на ${next.level} уровне трейдера`
+                : `Доход ×${next.mult}, мест в команде: ${next.slots}, новые улучшения`}
             </div>
           </div>
           <button className="btn btn-accent" disabled={moveLocked || s.cash < next.cost} onClick={() => { if (game.upgradeBase()) sfx.reward(); }}>
